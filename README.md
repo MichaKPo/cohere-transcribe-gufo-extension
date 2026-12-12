@@ -52,10 +52,10 @@ off in the data set and left out. The median time per sentence was 0.32 to
 
 ## Install
 
-With Gufo 0.41.0 or newer:
+With Gufo 0.42.0 or newer (for Gufo 0.41.0, use `@v0.1.1`):
 
 ```sh
-gufo extension install https://github.com/mminggmmingg/cohere-transcribe-gufo-extension@v0.1.1
+gufo extension install https://github.com/mminggmmingg/cohere-transcribe-gufo-extension@v0.2.0
 ```
 
 To build it into Gufo instead, follow Gufo's [build guide](https://github.com/gufo-org/gufo/blob/main/docs/install.md),
@@ -103,11 +103,6 @@ file.
 FILE once (2.6 GB). From then on they go straight from the SSD into memory lent
 to the NPU, past the page cache. The encoder starts while they arrive. After
 five minutes without a request the server gives the memory back.
-
-This needs a Gufo build with
-[gufo#1800](https://github.com/gufo-org/gufo/pull/1800) and
-[gufo#1801](https://github.com/gufo-org/gufo/pull/1801), which were merged
-after Gufo 0.41.0. With Gufo 0.41.0, use the `main` branch.
 
 | | In memory | `--npu-weights` |
 | --- | ---: | ---: |
