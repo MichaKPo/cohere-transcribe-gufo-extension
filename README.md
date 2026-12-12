@@ -9,23 +9,24 @@ enough for the rest.
 ## Results
 
 Korean FLEURS test set: 270 sentences of 12.8 s on average, on a laptop with a
-Ryzen AI Max+ PRO 395, Linux, December 8, 2026.
+Ryzen AI Max+ PRO 395, Linux, Gufo 0.42.0, December 13, 2026.
 
 | | Character errors | Time per sentence | CPU time per sentence |
 | --- | ---: | ---: | ---: |
-| This extension, over HTTP | 1.83% | 0.43 s | 0.50 s |
+| This extension, over HTTP | 1.83% | 0.43 s | 0.49 s |
 | transformers (PyTorch), 8 CPU threads | 1.82% | 0.74 s | 5.96 s |
 
 - Times are medians, for one request at a time. The extension's times include
   the upload and audio decoding.
-- Gufo was main at dd841376 plus
-  [gufo#1793](https://github.com/gufo-org/gufo/pull/1793). Without that pull
-  request the median is 0.44 to 0.45 s.
-- Loading takes 3 s once the weights are in the page cache. The running server
-  takes about 5 GB of memory.
+- The PyTorch row was measured on December 8.
+- Loading takes 2.7 s once the weights are in the page cache, and the running
+  server takes about 4 GB of memory. [Weights from the SSD](#weights-from-the-ssd)
+  start faster and free the memory when idle.
 
 Character errors on the FLEURS test sets of all 14 languages, against
-transformers (PyTorch, bf16) on the same recordings:
+transformers (PyTorch, bf16) on the same recordings, measured on December 8 with
+a Gufo build from before 0.42.0. Korean was measured again with 0.42.0 and gave
+the same 270 texts.
 
 | Language | Sentences | This extension | PyTorch | Same transcript |
 | --- | ---: | ---: | ---: | ---: |
@@ -106,16 +107,16 @@ five minutes without a request the server gives the memory back.
 
 | | In memory | `--npu-weights` |
 | --- | ---: | ---: |
-| Server start | 3.0 s | 0.5 to 0.7 s |
-| Memory while in use | about 5.2 GB | about 3.7 GB |
-| Memory while idle | about 5.2 GB | about 0.5 GB |
+| Server start | 2.7 s | 0.7 s |
+| Memory while in use | about 3.9 GB | about 3.7 GB |
+| Memory while idle | about 3.9 GB | about 0.5 GB |
 | 10 s recording, server in use | 0.30 s | 0.30 s |
-| 10 s recording, first one after idle | 0.30 s | 0.63 s |
+| 10 s recording, first one after idle | 0.30 s | 0.62 s |
 
-The first answer after idle is the median of 15 (0.59 to 0.65 s), on a PCIe 4.0
-SSD. All 270 Korean test sentences gave the same text
-both ways. Part of the memory saved while in use comes from a Gufo change that
-allocates NPU staging buffers only when they are needed.
+Measured with Gufo 0.42.0. The first answer after idle is the median of 15
+(0.60 to 0.64 s), on a PCIe 4.0 SSD. The first start with a new FILE takes 4.3 s,
+since it writes the file. All 270 Korean test sentences gave the same text both
+ways.
 
 ## How it works
 
