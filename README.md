@@ -53,6 +53,10 @@ off in the data set and left out. The median time per sentence was 0.32 to
 
 ## Install
 
+For native Windows x64 on AMD Strix Halo, see [Windows installation and build](windows/README.md).
+
+On Linux:
+
 With Gufo 0.42.0 or newer (for Gufo 0.41.0, use `@v0.1.1`):
 
 ```sh
@@ -67,8 +71,8 @@ cmake --preset release -DGUFO_EXTENSION_DIRS=/absolute/path/to/cohere-transcribe
 cmake --build --preset release --target gufo
 ```
 
-The extension needs Linux, a Strix Halo NPU with the `amdxdna` driver and XRT, and a CPU
-with AVX-512 VNNI and BF16. No HIP code is used.
+The extension needs a Strix Halo NPU with XRT and a CPU with AVX-512 VNNI and
+BF16. Linux uses the amdxdna driver and Windows uses the AMD NPU driver.
 
 ## Use
 
