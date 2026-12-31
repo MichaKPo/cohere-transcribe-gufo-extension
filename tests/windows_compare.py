@@ -2,12 +2,16 @@
 """Compare two Gufo module stores on the same Windows host and WAV clip."""
 
 import argparse
+import ctypes
+from ctypes import wintypes
 import json
 import math
+import os
 from pathlib import Path
 import re
 import socket
 import statistics
+import time
 
 from windows_validation import process_sample, request, server
 
@@ -15,6 +19,34 @@ from windows_validation import process_sample, request, server
 def median_p95(samples):
     p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
     return {"p50": statistics.median(samples), "p95": p95}
+
+
+def busy_cpu_seconds(get_times):
+    idle, kernel, user = (wintypes.FILETIME() for _ in range(3))
+    if not get_times(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    counts = [(entry.dwHighDateTime << 32) + entry.dwLowDateTime
+              for entry in (idle, kernel, user)]
+    # Windows counts idle time in kernel time.
+    return (counts[1] + counts[2] - counts[0]) / 10_000_000
+
+
+def paired_results(runs):
+    pairs = {}
+    for run in runs:
+        pairs.setdefault(run["block"], {})[run["mode"]] = run
+    results = []
+    for block, pair in pairs.items():
+        baseline = pair["baseline"]
+        candidate = pair["candidate"]
+        previous = statistics.median(baseline["elapsed"])
+        current = statistics.median(candidate["elapsed"])
+        results.append(dict(
+            block=block, baseline_ms=previous * 1000, candidate_ms=current * 1000,
+            other_cpu_delta=candidate["other_cpu_cores"] - baseline["other_cpu_cores"],
+            latency_change_pct=100 * (current / previous - 1),
+        ))
+    return results
 
 
 def main():
@@ -39,6 +71,9 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
     args.url = f"http://127.0.0.1:{args.port}"
+    get_times = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemTimes
+    get_times.argtypes = [ctypes.POINTER(wintypes.FILETIME)] * 3
+    get_times.restype = wintypes.BOOL
     audio = args.audio.read_bytes()
     modes = {"baseline": args.baseline, "candidate": args.candidate}
     runs = []
@@ -62,6 +97,8 @@ def main():
                         if reference is None:
                             reference = text
                         assert text == reference, (label, text, reference)
+                    started = time.perf_counter()
+                    system_before = busy_cpu_seconds(get_times)
                     before = process_sample(pid)
                     elapsed = []
                     for _ in range(args.requests):
@@ -69,30 +106,44 @@ def main():
                         assert text == reference, (label, text, reference)
                         elapsed.append(seconds)
                     after = process_sample(pid)
+                    busy = busy_cpu_seconds(get_times) - system_before
+                    wall = time.perf_counter() - started
                 log = (args.output / f"{label}.log").read_text(encoding="utf-8")
                 timings = re.findall(
                     r"feature_ms=([\d.]+) encoder_ms=([\d.]+) decoder_ms=([\d.]+)",
                     log,
                 )
                 assert len(timings) == len(elapsed) + 3, (label, len(timings))
+                gufo_cpu = after["cpu_seconds"] - before["cpu_seconds"]
+                other_cpu_cores = max(0.0, busy - gufo_cpu) / wall
                 runs.append(dict(
                     mode=mode, threads=count, block=block + 1, ready_seconds=ready,
                     elapsed=elapsed, before=before, after=after,
+                    block_seconds=wall, system_busy_cpu_seconds=busy,
+                    other_cpu_cores=other_cpu_cores,
                     stages_ms=[list(map(float, item)) for item in timings[3:]],
                 ))
-                print(label, median_p95(elapsed), flush=True)
+                print(label, median_p95(elapsed), f"other CPU {other_cpu_cores:.2f} cores", flush=True)
                 (args.output / "comparison.json").write_text(
-                    json.dumps({"transcript": reference, "runs": runs}, ensure_ascii=False, indent=2),
+                    json.dumps({"logical_cpus": os.cpu_count(), "transcript": reference, "runs": runs},
+                               ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
 
     for count in args.threads:
+        pairs = paired_results([r for r in runs if r["threads"] == count])
+        matched = [p for p in pairs if abs(p["other_cpu_delta"]) <= 1.0]
+        for label, group in (("all", pairs), ("background CPU within one logical CPU", matched)):
+            if group:
+                change = statistics.median(p["latency_change_pct"] for p in group)
+                print(f"{count} threads, {label}: {len(group)} pairs, median latency change {change:+.2f}%")
         for mode in modes:
             selected = [r for r in runs if r["mode"] == mode and r["threads"] == count]
             row = median_p95([t for run in selected for t in run["elapsed"]])
             stages = [item for run in selected for item in run["stages_ms"]]
+            other = statistics.median(run["other_cpu_cores"] for run in selected)
             print(f"{count} {mode}: {row}, encoder_ms={statistics.median(s[1] for s in stages):.1f}, "
-                  f"decoder_ms={statistics.median(s[2] for s in stages):.1f}")
+                  f"decoder_ms={statistics.median(s[2] for s in stages):.1f}, other_cpu_cores={other:.2f}")
 
 
 if __name__ == "__main__":
