@@ -59,8 +59,11 @@ def main():
     parser.add_argument("--threads", type=int, nargs="+", default=(1, 2, 4))
     parser.add_argument("--blocks", type=int, default=4)
     parser.add_argument("--requests", type=int, default=8)
-    parser.add_argument("--npu-candidate", action="store_true",
-                        help="Force baseline INT8 on CPU and candidate INT8 on XDNA 2")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--npu-candidate", dest="decoders", action="store_const",
+                           const=("cpu", "npu"), help="Compare CPU and individual XDNA 2 projections")
+    selection.add_argument("--decoders", nargs=2, choices=("cpu", "npu", "fused"),
+                           help="Select baseline and candidate decoder modes")
     args = parser.parse_args()
     if args.blocks < 1 or args.requests < 1 or min(args.threads) < 1:
         parser.error("threads, blocks and requests must be positive")
@@ -94,8 +97,8 @@ def main():
                     if probe.connect_ex(("127.0.0.1", args.port)) == 0:
                         raise RuntimeError(f"benchmark port {args.port} is already in use")
                 decoder = None
-                if args.npu_candidate:
-                    decoder = "npu" if mode == "candidate" else "cpu"
+                if args.decoders:
+                    decoder = args.decoders[0 if mode == "baseline" else 1]
                 with server(args, label, count, args.packed, decoder=decoder) as (pid, ready):
                     for _ in range(3):
                         text, _ = request(args, audio, args.language)

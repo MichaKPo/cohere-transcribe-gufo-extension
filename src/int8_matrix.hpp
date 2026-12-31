@@ -39,6 +39,7 @@ public:
 
 private:
   friend class DecoderNpu;
+  friend class FusedDecoder;
   std::size_t stream_{};
   static constexpr int kRows = 4;
   int outputs_{}, inputs_{};

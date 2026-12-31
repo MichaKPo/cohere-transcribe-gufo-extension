@@ -2,7 +2,7 @@
 // decoder. Every encoder matrix runs on the XDNA 2 NPU through Gufo's BfpGemm;
 // norms, rotary embeddings, attention scores, gates and depthwise convolutions
 // run on a few CPU threads between the products. The INT8 projections use the
-// CPU or the optional cohere_i8 device program. Cross-attention keys and values
+// CPU, cohere_i8 or cohere_fused. Cross-attention keys and values
 // use BfpGemm.
 #pragma once
 
@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "decoder_npu.hpp"
+#include "fused_decoder.hpp"
 #include "weights.hpp"
 
 namespace cohere_transcribe {
@@ -107,9 +108,11 @@ private:
     std::vector<float> keys, values;  // of the tokens so far
   };
 
+  friend class FusedDecoder;
+  std::unique_ptr<FusedDecoder> fused_;
   std::unique_ptr<DecoderNpu> npu_;
   void Multiply(const Int8Matrix& matrix, const float* x, float* y);
-  void Step(std::int32_t token, std::int32_t position, float* x);
+  void Step(std::int32_t token, std::int32_t position, float* x, float* logits);
 
   gufo::npu::BfpGemm& gemm_;
   int bridge_{}, cross_{};

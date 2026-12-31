@@ -496,10 +496,13 @@ Decoder::Decoder(gufo::npu::Device& device, const Weights& w, BfpGemm& gemm,
         npu_->Upload(*matrix);
     }
     npu_->Upload(head_);
+  } else if (mode && std::string_view(mode) == "fused") {
+    fused_ = std::make_unique<FusedDecoder>(device, *this);
   }
 }
 
-void Decoder::Step(std::int32_t token, std::int32_t position, float* x) {
+void Decoder::Step(std::int32_t token, std::int32_t position, float* x,
+                   float* logits) {
   static_assert(kHeads == 2 * kKeyHeads);
   constexpr int kHalf = kDim / 2;
   constexpr int kRotaryHalf = kHeadDim / 2;
@@ -526,10 +529,14 @@ void Decoder::Step(std::int32_t token, std::int32_t position, float* x) {
   };
   for (int i = 0; i < kDim; ++i)
     x[i] = FromBf16(embedding_[std::size_t(token) * kDim + i]);
+  if (fused_)
+    fused_->Begin(x, y);
   for (std::size_t l = 0; l < layers_.size(); ++l) {
     Layer& layer = layers_[l];
-    host::RmsNormRows(x, normed, 1, kDim, layer.self_norm.data(), kEpsilon);
-    Multiply(layer.qkv, normed, y);
+    if (!fused_) {
+      host::RmsNormRows(x, normed, 1, kDim, layer.self_norm.data(), kEpsilon);
+      Multiply(layer.qkv, normed, y);
+    }
     float *key = y + kDim, *value = key + kHalf;
     host::RmsNormRows(y, y, kHeads, kHeadDim, layer.query_norm.data(),
                       kEpsilon);
@@ -545,11 +552,15 @@ void Decoder::Step(std::int32_t token, std::int32_t position, float* x) {
       Attend(y + h * kHeadDim, layer.keys.data() + at, layer.values.data() + at,
              kHalf, position + 1, kHeadDim, mixed + h * kHeadDim);
     }
-    Multiply(layer.self_output, mixed, y);
-    add();
+    if (fused_) {
+      fused_->AfterSelf(int(l), mixed, y);
+    } else {
+      Multiply(layer.self_output, mixed, y);
+      add();
 
-    host::RmsNormRows(x, normed, 1, kDim, layer.cross_norm.data(), kEpsilon);
-    Multiply(layer.cross_query, normed, y);
+      host::RmsNormRows(x, normed, 1, kDim, layer.cross_norm.data(), kEpsilon);
+      Multiply(layer.cross_query, normed, y);
+    }
     host::RmsNormRows(y, y, kHeads, kHeadDim, layer.cross_query_norm.data(),
                       kEpsilon);
     std::fill_n(mixed, kDim, 0.f);
@@ -559,6 +570,10 @@ void Decoder::Step(std::int32_t token, std::int32_t position, float* x) {
       const float* keys = kv + 2 * h * plane;
       Attend(y + h * kHeadDim, keys, keys + plane, kHeadDim, rows_, kHeadDim,
              mixed + h * kHeadDim);
+    }
+    if (fused_) {
+      fused_->AfterCross(int(l), mixed, y, logits);
+      continue;
     }
     Multiply(layer.cross_output, mixed, y);
     add();
@@ -612,11 +627,14 @@ std::vector<std::int32_t> Decoder::Run(
   std::vector<float> logits(kVocabulary);
   float x[kDim];
   std::int32_t position = 0;
-  for (const std::int32_t token : prompt)
-    Step(token, position++, x);
+  for (std::size_t i = 0; i < prompt.size(); ++i)
+    Step(prompt[i], position++, x,
+         i + 1 == prompt.size() ? logits.data() : nullptr);
   while (ids.size() < most) {
-    host::RmsNormRows(x, x, 1, kDim, final_norm_.data(), kEpsilon);
-    Multiply(head_, x, logits.data());
+    if (!fused_) {
+      host::RmsNormRows(x, x, 1, kDim, final_norm_.data(), kEpsilon);
+      Multiply(head_, x, logits.data());
+    }
     const auto token =
         std::int32_t(std::ranges::max_element(logits) - logits.begin());
     if (token == kEndOfText)
@@ -624,7 +642,7 @@ std::vector<std::int32_t> Decoder::Run(
     ids.push_back(token);
     if ((on_token && !on_token(ids)) || ids.size() == most)
       break;
-    Step(token, position++, x);
+    Step(token, position++, x, logits.data());
   }
   return ids;
 }

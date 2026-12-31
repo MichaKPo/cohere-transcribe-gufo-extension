@@ -97,6 +97,36 @@ python tests/windows_compare.py --gufo $gufo --model "$env:GUFO_MODELS_DIR\coher
     --audio .\recording.wav --language de --threads 2 --npu-candidate --output .\decoder-comparison
 ```
 
+## Fused XDNA 2 decoder
+
+The alternative `cohere_fused` design runs the entire feedforward block
+inside one device submission. Use the same build shell as for `cohere_i8`.
+
+```powershell
+$target = Join-Path (Split-Path $gufo) 'npu\cohere_fused'
+& "$source\tools\windows\vs-env.cmd" .venv-iron\Scripts\python.exe npu\cohere_fused.py $target
+```
+
+Use `-FusedDecoder` with the server helper or `GUFO_COHERE_INT8=fused` for
+direct calls. The extension loads `cohere_fused.xclbin` and
+`cohere_fused_dispatch.dll`. The two decoder switches are mutually exclusive.
+To compare the two XDNA modes, use `--decoders npu fused` in place of
+`--npu-candidate` in the benchmark above. Use `--decoders cpu fused` for VNNI.
+
+Each token starts with one normalized QKV projection. Each of the eight
+layers adds two submissions, for a total of 17. The first combines the
+self-attention output, residual, RMSNorm and cross-attention query.
+The second runs the cross-attention output and residual, feedforward
+RMSNorm, gate/up, SwiGLU, requantization, down and residual, followed by
+the next layer's normalized QKV or the final normalized vocabulary
+projection. Nonfinal prompt positions skip vocabulary scoring.
+Intermediate vectors pass through a shared device-visible buffer.
+Head normalization, RoPE, attention, the KV cache and token selection
+remain on the CPU. Numerical results can differ due to rounding and
+the approximation of SiLU. With `GUFO_COHERE_VERIFY_INT8=1`, each phase
+is compared to the CPU implementation using the same phase input. The
+check rejects nonfinite results and relative L2 errors above 2%.
+
 ## Serve over HTTP
 
 ```powershell

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Individual')]
 param(
     [Parameter(Mandatory)][string]$Gufo,
     [Parameter(Mandatory)][string]$Store,
@@ -8,7 +8,8 @@ param(
     [switch]$Clean,
     [string]$PackedWeights,
     [ValidateRange(0,2147483647)][int]$IdleSeconds = 300,
-    [switch]$NpuDecoder
+    [Parameter(ParameterSetName='Individual')][switch]$NpuDecoder,
+    [Parameter(ParameterSetName='Fused')][switch]$FusedDecoder
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,7 @@ $previousModels = $env:GUFO_MODELS_DIR
 $previousDecoder = $env:GUFO_COHERE_INT8
 try {
     if ($NpuDecoder) { $env:GUFO_COHERE_INT8 = 'npu' }
+    if ($FusedDecoder) { $env:GUFO_COHERE_INT8 = 'fused' }
     $env:GUFO_EXTENSIONS_DIR = $storePath
     $env:GUFO_MODELS_DIR = $modelPath
     & $exe @arguments
