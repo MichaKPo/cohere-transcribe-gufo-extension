@@ -59,6 +59,8 @@ def main():
     parser.add_argument("--threads", type=int, nargs="+", default=(1, 2, 4))
     parser.add_argument("--blocks", type=int, default=4)
     parser.add_argument("--requests", type=int, default=8)
+    parser.add_argument("--npu-candidate", action="store_true",
+                        help="Force baseline INT8 on CPU and candidate INT8 on XDNA 2")
     args = parser.parse_args()
     if args.blocks < 1 or args.requests < 1 or min(args.threads) < 1:
         parser.error("threads, blocks and requests must be positive")
@@ -91,7 +93,10 @@ def main():
                     probe.settimeout(1)
                     if probe.connect_ex(("127.0.0.1", args.port)) == 0:
                         raise RuntimeError(f"benchmark port {args.port} is already in use")
-                with server(args, label, count, args.packed) as (pid, ready):
+                decoder = None
+                if args.npu_candidate:
+                    decoder = "npu" if mode == "candidate" else "cpu"
+                with server(args, label, count, args.packed, decoder=decoder) as (pid, ready):
                     for _ in range(3):
                         text, _ = request(args, audio, args.language)
                         if reference is None:
@@ -117,7 +122,8 @@ def main():
                 gufo_cpu = after["cpu_seconds"] - before["cpu_seconds"]
                 other_cpu_cores = max(0.0, busy - gufo_cpu) / wall
                 runs.append(dict(
-                    mode=mode, threads=count, block=block + 1, ready_seconds=ready,
+                    mode=mode, decoder=decoder, threads=count, block=block + 1, ready_seconds=ready,
+                    cpu_ms_per_request=1000 * gufo_cpu / len(elapsed),
                     elapsed=elapsed, before=before, after=after,
                     block_seconds=wall, system_busy_cpu_seconds=busy,
                     other_cpu_cores=other_cpu_cores,
@@ -142,8 +148,10 @@ def main():
             row = median_p95([t for run in selected for t in run["elapsed"]])
             stages = [item for run in selected for item in run["stages_ms"]]
             other = statistics.median(run["other_cpu_cores"] for run in selected)
+            cpu = statistics.mean(run["cpu_ms_per_request"] for run in selected)
             print(f"{count} {mode}: {row}, encoder_ms={statistics.median(s[1] for s in stages):.1f}, "
-                  f"decoder_ms={statistics.median(s[2] for s in stages):.1f}, other_cpu_cores={other:.2f}")
+                  f"decoder_ms={statistics.median(s[2] for s in stages):.1f}, "
+                  f"cpu_ms_per_request={cpu:.1f}, other_cpu_cores={other:.2f}")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ gufo_extension_target(
   SOURCES
     src/audio.cpp
     src/cpu.cpp
+    src/decoder_npu.cpp
     src/int8_matrix.cpp
     src/model.cpp
     src/packed_weights.cpp

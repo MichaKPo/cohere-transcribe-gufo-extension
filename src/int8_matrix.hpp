@@ -38,6 +38,8 @@ public:
   void Multiply(const Vector& x, float* y, int begin, int end) const;
 
 private:
+  friend class DecoderNpu;
+  std::size_t stream_{};
   static constexpr int kRows = 4;
   int outputs_{}, inputs_{};
   // [row group][input block][row within the group][64 weights]

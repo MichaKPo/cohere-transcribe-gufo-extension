@@ -74,7 +74,7 @@ def get(url):
 
 
 @contextmanager
-def server(args, label, threads, packed=None, idle=300):
+def server(args, label, threads, packed=None, idle=300, *, decoder=None):
     command = [
         str(args.gufo.resolve()), "serve", "--host", "127.0.0.1",
         "--port", str(args.port), "asr", "--model", str(args.model),
@@ -84,6 +84,9 @@ def server(args, label, threads, packed=None, idle=300):
         command.extend(["--npu-weights", str(packed), "--unload-after", str(idle)])
     env = dict(os.environ, GUFO_EXTENSIONS_DIR=str(args.store.resolve()))
     env.pop("GUFO_NPU_PROFILE", None)
+    if decoder is not None:
+        env["GUFO_COHERE_INT8"] = decoder
+        env.pop("GUFO_COHERE_VERIFY_INT8", None)
     path = args.output / f"{label}.log"
     with path.open("wb") as log:
         start = time.perf_counter()

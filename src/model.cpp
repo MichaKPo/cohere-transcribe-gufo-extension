@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 
 #include "audio.hpp"
@@ -409,9 +410,15 @@ Int8Matrix ToInt8(int outputs, int inputs,
   return out;
 }
 
-void Multiply(const Int8Matrix& matrix, const float* x, float* y) {
+}  // namespace
+
+void Decoder::Multiply(const Int8Matrix& matrix, const float* x, float* y) {
   Int8Matrix::Vector v;
   Int8Matrix::Quantize(x, matrix.inputs(), &v);
+  if (npu_) {
+    npu_->Multiply(matrix, v, y);
+    return;
+  }
   // Split only products large enough to repay waking a thread.
   const std::size_t grain = std::size_t(768 << 10) / matrix.inputs();
   host::ParallelFor(matrix.outputs(), grain,
@@ -420,6 +427,7 @@ void Multiply(const Int8Matrix& matrix, const float* x, float* y) {
                     });
 }
 
+namespace {
 // out += softmax(q . keys) values for one head over rows `stride` apart.
 void Attend(const float* q, const float* keys, const float* values,
             std::size_t stride, int rows, int dim, float* out) {
@@ -434,7 +442,9 @@ void Attend(const float* q, const float* keys, const float* values,
 
 }  // namespace
 
-Decoder::Decoder(const Weights& w, BfpGemm& gemm, bool adopt) : gemm_(gemm) {
+Decoder::Decoder(gufo::npu::Device& device, const Weights& w, BfpGemm& gemm,
+                 bool adopt)
+    : gemm_(gemm) {
   const std::string d = "transf_decoder._decoder.";
   constexpr int kHalf = kDim / 2;
   Bf16 cross;
@@ -477,6 +487,16 @@ Decoder::Decoder(const Weights& w, BfpGemm& gemm, bool adopt) : gemm_(gemm) {
   embedding_ =
       w.Bf16(d + "embedding.token_embedding.weight", {kVocabulary, kDim});
   head_ = ToInt8(kVocabulary, kDim, {embedding_});
+  const char* mode = std::getenv("GUFO_COHERE_INT8");
+  if (mode && std::string_view(mode) == "npu") {
+    npu_ = std::make_unique<DecoderNpu>(device);
+    for (auto& layer : layers_) {
+      for (auto* matrix : {&layer.qkv, &layer.self_output, &layer.cross_query,
+                           &layer.cross_output, &layer.gate_up, &layer.down})
+        npu_->Upload(*matrix);
+    }
+    npu_->Upload(head_);
+  }
 }
 
 void Decoder::Step(std::int32_t token, std::int32_t position, float* x) {

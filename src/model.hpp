@@ -1,19 +1,20 @@
 // Cohere Transcribe 2 (2B): a 48-layer Conformer encoder and an 8-layer
 // decoder. Every encoder matrix runs on the XDNA 2 NPU through Gufo's BfpGemm;
 // norms, rotary embeddings, attention scores, gates and depthwise convolutions
-// run on a few CPU threads between the products. The decoder runs on the CPU
-// in int8, except its cross-attention keys and values, which come from one NPU
-// product per recording.
+// run on a few CPU threads between the products. The INT8 projections use the
+// CPU or the optional cohere_i8 device program. Cross-attention keys and values
+// use BfpGemm.
 #pragma once
 
 #include <cstdint>
 #include <functional>
 #include <gufo/ext/experimental/npu.hpp>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
-#include "int8_matrix.hpp"
+#include "decoder_npu.hpp"
 #include "weights.hpp"
 
 namespace cohere_transcribe {
@@ -82,7 +83,8 @@ class Decoder {
 public:
   static constexpr int kDim = 1024, kLayers = 8;
 
-  Decoder(const Weights& weights, gufo::npu::BfpGemm& gemm, bool adopt);
+  Decoder(gufo::npu::Device& device, const Weights& weights,
+          gufo::npu::BfpGemm& gemm, bool adopt);
 
   /// Greedy tokens after `prompt` for the encoder's rows, up to the end token
   /// or `most` tokens. `on_token` sees the tokens so far; false stops.
@@ -105,6 +107,8 @@ private:
     std::vector<float> keys, values;  // of the tokens so far
   };
 
+  std::unique_ptr<DecoderNpu> npu_;
+  void Multiply(const Int8Matrix& matrix, const float* x, float* y);
   void Step(std::int32_t token, std::int32_t position, float* x);
 
   gufo::npu::BfpGemm& gemm_;

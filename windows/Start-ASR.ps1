@@ -7,7 +7,8 @@ param(
     [ValidateRange(1,256)][int]$CpuThreads = 2,
     [switch]$Clean,
     [string]$PackedWeights,
-    [ValidateRange(0,2147483647)][int]$IdleSeconds = 300
+    [ValidateRange(0,2147483647)][int]$IdleSeconds = 300,
+    [switch]$NpuDecoder
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,12 +26,15 @@ if ($PackedWeights) {
 }
 $previousStore = $env:GUFO_EXTENSIONS_DIR
 $previousModels = $env:GUFO_MODELS_DIR
+$previousDecoder = $env:GUFO_COHERE_INT8
 try {
+    if ($NpuDecoder) { $env:GUFO_COHERE_INT8 = 'npu' }
     $env:GUFO_EXTENSIONS_DIR = $storePath
     $env:GUFO_MODELS_DIR = $modelPath
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "Gufo exited with code $LASTEXITCODE." }
 } finally {
+    $env:GUFO_COHERE_INT8 = $previousDecoder
     $env:GUFO_EXTENSIONS_DIR = $previousStore
     $env:GUFO_MODELS_DIR = $previousModels
 }

@@ -125,7 +125,7 @@ public:
         packed_(std::move(packed_file_)),
         loading_((adopt_ ? packed_->Load({&first_, &second_}) : void(), 0)),
         encoder_(weights_, first_, second_, adopt_),
-        decoder_(weights_, second_, adopt_) {
+        decoder_(device_, weights_, second_, adopt_) {
     if (packed_ && !adopt_) {
       packed_->Write({&first_, &second_});
       packed_->Load({&first_, &second_});

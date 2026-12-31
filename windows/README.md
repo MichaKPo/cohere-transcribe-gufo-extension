@@ -52,6 +52,51 @@ To build the extension into Gufo, use Gufo's Windows build instructions and
 configure with `-DGUFO_EXTENSIONS_FROM_LOCK=OFF` and
 `-DGUFO_EXTENSION_DIRS=<absolute-path-to-this-checkout>`.
 
+## Optional XDNA 2 decoder
+
+The experimental `cohere_i8` program runs all six linear projections per
+decoder layer and the vocabulary projection on the NPU. The cores use
+signed INT8 products and a pair of floating-point scales per 64 codes.
+The host quantizes activations, computes attention, normalization, RoPE
+and SwiGLU, and selects tokens. Floating-point reduction order differs
+from VNNI. Each generated token typically needs 49 device submissions,
+so this mode can increase latency. The default uses the CPU for INT8.
+The additional 136 MiB decoder arena stays resident across encoder unloads.
+
+Build the device program from the extension root with the Gufo source and
+TheRock paths used above and the Windows XRT SDK directory containing
+`xclbinutil.exe`. Run these commands in a dedicated build shell.
+
+```powershell
+$source = 'C:\Gufo-Cohere\gufo-source'
+py -3.12 -m venv .venv-iron
+& .\.venv-iron\Scripts\python.exe -m pip install -r "$source\tools\windows\iron-requirements.txt"
+$env:PEANO_INSTALL_DIR = "$PWD\.venv-iron\Lib\site-packages\llvm-aie"
+$env:CXX = 'C:\Gufo-Cohere\therock\lib\llvm\bin\clang-cl.exe'
+$env:Path = "C:\Gufo-Cohere\xrt_sdk\xrt;$PWD\.venv-iron\Scripts;$env:Path"
+$target = Join-Path (Split-Path $gufo) 'npu\cohere_i8'
+& "$source\tools\windows\vs-env.cmd" .venv-iron\Scripts\python.exe npu\cohere_i8.py $target
+```
+
+In the runtime shell, add `-NpuDecoder` to the server command below or
+set `GUFO_COHERE_INT8=npu` for direct Gufo commands. Both
+`cohere_i8.xclbin` and `cohere_i8_dispatch.dll` must come from this build.
+An explicit NPU request fails if the program cannot load.
+For diagnostics set `GUFO_NPU_PROFILE=1` to trace individual dispatches
+or `GUFO_COHERE_VERIFY_INT8=1` to check every projected value against
+a signed CPU reference. Clear both variables before measuring performance.
+
+To compare both modes with the same installed extension, use the same
+store for both arguments. The helper alternates launch order and reports
+process CPU time, latency and the subset of pairs whose estimated
+background CPU usage differs by at most one logical processor.
+
+```powershell
+python tests/windows_compare.py --gufo $gufo --model "$env:GUFO_MODELS_DIR\cohere-transcribe-2" `
+    --baseline $env:GUFO_EXTENSIONS_DIR --candidate $env:GUFO_EXTENSIONS_DIR `
+    --audio .\recording.wav --language de --threads 2 --npu-candidate --output .\decoder-comparison
+```
+
 ## Serve over HTTP
 
 ```powershell
