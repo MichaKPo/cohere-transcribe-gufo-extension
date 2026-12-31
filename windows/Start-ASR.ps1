@@ -9,7 +9,8 @@ param(
     [string]$PackedWeights,
     [ValidateRange(0,2147483647)][int]$IdleSeconds = 300,
     [Parameter(ParameterSetName='Individual')][switch]$NpuDecoder,
-    [Parameter(ParameterSetName='Fused')][switch]$FusedDecoder
+    [Parameter(ParameterSetName='Fused')][switch]$FusedDecoder,
+    [Parameter(ParameterSetName='Attention')][switch]$NpuAttention
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,7 @@ $previousModels = $env:GUFO_MODELS_DIR
 $previousDecoder = $env:GUFO_COHERE_INT8
 try {
     if ($NpuDecoder) { $env:GUFO_COHERE_INT8 = 'npu' }
+    if ($NpuAttention) { $env:GUFO_COHERE_INT8 = 'self' }
     if ($FusedDecoder) { $env:GUFO_COHERE_INT8 = 'fused' }
     $env:GUFO_EXTENSIONS_DIR = $storePath
     $env:GUFO_MODELS_DIR = $modelPath

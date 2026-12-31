@@ -46,6 +46,11 @@ def paired_results(runs):
             other_cpu_delta=candidate["other_cpu_cores"] - baseline["other_cpu_cores"],
             latency_change_pct=100 * (current / previous - 1),
         ))
+        if "stages_ms" in baseline and "stages_ms" in candidate:
+            old = statistics.median(row[2] for row in baseline["stages_ms"])
+            new = statistics.median(row[2] for row in candidate["stages_ms"])
+            if old > 0:
+                results[-1]["decoder_change_pct"] = 100 * (new / old - 1)
     return results
 
 
@@ -62,7 +67,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--npu-candidate", dest="decoders", action="store_const",
                            const=("cpu", "npu"), help="Compare CPU and individual XDNA 2 projections")
-    selection.add_argument("--decoders", nargs=2, choices=("cpu", "npu", "fused"),
+    selection.add_argument("--decoders", nargs=2, choices=("cpu", "npu", "fused", "self"),
                            help="Select baseline and candidate decoder modes")
     args = parser.parse_args()
     if args.blocks < 1 or args.requests < 1 or min(args.threads) < 1:
@@ -146,6 +151,9 @@ def main():
             if group:
                 change = statistics.median(p["latency_change_pct"] for p in group)
                 print(f"{count} threads, {label}: {len(group)} pairs, median latency change {change:+.2f}%")
+                decoder = [p["decoder_change_pct"] for p in group if "decoder_change_pct" in p]
+                if decoder:
+                    print(f"  median decoder change {statistics.median(decoder):+.2f}%")
         for mode in modes:
             selected = [r for r in runs if r["mode"] == mode and r["threads"] == count]
             row = median_p95([t for run in selected for t in run["elapsed"]])

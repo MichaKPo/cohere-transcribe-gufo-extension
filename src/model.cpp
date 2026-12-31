@@ -496,13 +496,21 @@ Decoder::Decoder(gufo::npu::Device& device, const Weights& w, BfpGemm& gemm,
         npu_->Upload(*matrix);
     }
     npu_->Upload(head_);
-  } else if (mode && std::string_view(mode) == "fused") {
-    fused_ = std::make_unique<FusedDecoder>(device, *this);
+  } else if (mode && (std::string_view(mode) == "fused" ||
+                      std::string_view(mode) == "self")) {
+    fused_ = std::make_unique<FusedDecoder>(device, *this,
+                                            std::string_view(mode) == "self");
   }
 }
 
 void Decoder::Step(std::int32_t token, std::int32_t position, float* x,
                    float* logits) {
+  for (int i = 0; i < kDim; ++i)
+    x[i] = FromBf16(embedding_[std::size_t(token) * kDim + i]);
+  if (fused_ && fused_->AttentionEnabled()) {
+    fused_->Token(x, logits, position);
+    return;
+  }
   static_assert(kHeads == 2 * kKeyHeads);
   constexpr int kHalf = kDim / 2;
   constexpr int kRotaryHalf = kHeadDim / 2;
@@ -527,8 +535,6 @@ void Decoder::Step(std::int32_t token, std::int32_t position, float* x,
     for (int i = 0; i < kDim; ++i)
       x[i] += y[i];
   };
-  for (int i = 0; i < kDim; ++i)
-    x[i] = FromBf16(embedding_[std::size_t(token) * kDim + i]);
   if (fused_)
     fused_->Begin(x, y);
   for (std::size_t l = 0; l < layers_.size(); ++l) {
@@ -619,6 +625,8 @@ std::vector<std::int32_t> Decoder::Run(
                           .rows = rows_,
                           .y = nullptr,
                           .epilogue = &unpack});
+  if (fused_ && fused_->AttentionEnabled())
+    fused_->SetAudio(cross_kv_.data(), rows_);
   for (Layer& layer : layers_) {
     layer.keys.clear();
     layer.values.clear();

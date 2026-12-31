@@ -109,8 +109,8 @@ $target = Join-Path (Split-Path $gufo) 'npu\cohere_fused'
 
 Use `-FusedDecoder` with the server helper or `GUFO_COHERE_INT8=fused` for
 direct calls. The extension loads `cohere_fused.xclbin` and
-`cohere_fused_dispatch.dll`. The two decoder switches are mutually exclusive.
-To compare the two XDNA modes, use `--decoders npu fused` in place of
+`cohere_fused_dispatch.dll`. The decoder switches are mutually exclusive.
+To compare these XDNA modes, use `--decoders npu fused` in place of
 `--npu-candidate` in the benchmark above. Use `--decoders cpu fused` for VNNI.
 
 Each token starts with one normalized QKV projection. Each of the eight
@@ -126,6 +126,56 @@ remain on the CPU. Numerical results can differ due to rounding and
 the approximation of SiLU. With `GUFO_COHERE_VERIFY_INT8=1`, each phase
 is compared to the CPU implementation using the same phase input. The
 check rejects nonfinite results and relative L2 errors above 2%.
+
+## Single-submit XDNA 2 decoder with attention
+
+Build the optional `cohere_self` design from the same checkout as the extension.
+Keep the dispatch DLL and XCLBIN together. The dispatch interface differs
+from `cohere_fused`.
+
+```powershell
+$target = Join-Path (Split-Path $gufo) 'npu\cohere_self'
+& "$source\tools\windows\vs-env.cmd" .venv-iron\Scripts\python.exe npu\cohere_fused.py $target --attention
+```
+
+Select `-NpuAttention` in the server helper or set `GUFO_COHERE_INT8=self`
+for direct calls. The default continues to use the CPU decoder.
+
+One device submission per token runs all eight layers. Each layer has
+eight phases covering QKV, causal self-attention with cache update,
+output and residual, cross query, cross-attention, output and residual,
+gate/up with SwiGLU, and down with residual. Vocabulary projection adds
+one phase on scored positions. INT8 matrix products use 64-value blocks.
+The attention kernel normalizes Q and K per head, applies NeoX RoPE and
+uses a running maximum and denominator for stable FP32 softmax. Eight
+query heads share four KV heads. The current K and V participate directly
+before their write to the device-visible cache. Only valid positions
+contribute, including after a chunk boundary or a cancelled request.
+
+The 192 MiB shared allocation includes the weights and separate self and
+audio caches. The CPU prepares the RoPE table at load, supplies embeddings
+and position metadata, and selects tokens. The existing audio KV projection
+and host unpacking with cross-key normalization run once per chunk.
+The CPU does not read the self cache during normal decoding.
+
+Set `GUFO_COHERE_VERIFY_INT8=1` for debugging. This checks patched DMA
+instructions against freshly generated ones and compares cache entries,
+attention outputs and projections with CPU calculations. The relative
+L2 limits are 0.001 for cache and attention and 0.02 for projections.
+Unset the variable before timing. Use `--decoders cpu self` or
+`--decoders fused self` in the benchmark above. Inspect both the full
+set and the pairs within one logical CPU of background load. Decoder
+time is measured separately from HTTP latency. Results depend on the
+recording, thread count and competing workloads.
+
+To exercise reference checks, run a short clip twice with a longer
+request in between. Use speech clips with known stable greedy transcripts.
+
+```powershell
+python -X utf8 tests/windows_attention.py --gufo $gufo --store $env:GUFO_EXTENSIONS_DIR `
+    --model "$env:GUFO_MODELS_DIR\cohere-transcribe-2" --output .\attention-check `
+    --short .\short.wav --long .\long.wav --language de
+```
 
 ## Serve over HTTP
 
