@@ -143,8 +143,7 @@ A 12.8 s sentence spends about 10 ms on features, 250 ms in the encoder and
   differ from PyTorch's transcript: 4% of the sentences did.
 - Text only: no word timestamps, no live transcription, and `prompt` is ignored.
 - One recording at a time; further requests wait.
-- The smaller Cohere Transcribe 2 Nano is not supported. Windows is untested
-  and not declared.
+- The smaller Cohere Transcribe 2 Nano is not supported.
 - Gufo's NPU headers are experimental, so a Gufo update can break the build.
 
 ## Tests
