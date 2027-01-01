@@ -122,6 +122,8 @@ void Kernels() {
   for (int r = 0; r < kOut; ++r)
     matrix.Multiply(q, one_row.data(), r, r + 1);
   Check(y == one_row, "blocked int8 products match single rows exactly");
+  for (int r = 1; r < kOut - 1; ++r)
+    one_row[r] = 0.f;
   matrix.Multiply(q, one_row.data(), 1, kOut - 1);
   Check(y == one_row, "int8 products allow unaligned row ranges");
   double error = 0, power = 0;
@@ -142,10 +144,9 @@ void Kernels() {
     tail.SetRow(r, ones.data());
   ct::Int8Matrix::Quantize(input.data(), kTailInputs, &q);
   tail.Multiply(q, y.data(), 0, tail.outputs());
-  Check(std::all_of(
-            y.begin(), y.begin() + tail.outputs(),
-            [](float value) { return std::abs(value - kTailInputs) < 0.001f; }),
-        "int8 products handle a partial correction block");
+  for (int r = 0; r < tail.outputs(); ++r)
+    Check(std::abs(y[r] - kTailInputs) < 0.001f,
+          "int8 products handle a partial correction block");
   Check(AttentionError() < 1e-5, "attention of one head");
 }
 
